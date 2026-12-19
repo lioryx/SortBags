@@ -448,6 +448,107 @@ local CATEGORY_NAME = {
 	'enchant', 'trade', 'recipe', 'other', 'junk',
 }
 
+local NAME_TO_CATEGORY = {}
+for id = 1, table.getn(CATEGORY_NAME) do
+	NAME_TO_CATEGORY[CATEGORY_NAME[id]] = id
+end
+
+local function NormalizeConfig(cfg)
+	if type(cfg) ~= 'table' then
+		cfg = {}
+	end
+	if type(cfg.categoryOrder) ~= 'table' then
+		cfg.categoryOrder = {}
+	end
+	local seen = {}
+	local normalized = {}
+	for i = 1, table.getn(cfg.categoryOrder) do
+		local name = cfg.categoryOrder[i]
+		if NAME_TO_CATEGORY[name] and not seen[name] then
+			seen[name] = true
+			tinsert(normalized, name)
+		end
+	end
+	for i = 1, table.getn(CATEGORY_NAME) do
+		local name = CATEGORY_NAME[i]
+		if not seen[name] then
+			seen[name] = true
+			tinsert(normalized, name)
+		end
+	end
+	cfg.categoryOrder = normalized
+	if type(cfg.itemOverrides) ~= 'table' then
+		cfg.itemOverrides = {}
+	end
+	if cfg.junkAtEnd == nil then
+		cfg.junkAtEnd = true
+	end
+	if cfg.qualityAsc == nil then
+		cfg.qualityAsc = false
+	end
+	return cfg
+end
+
+local function GetConfig()
+	_G.SortBagsConfig = NormalizeConfig(_G.SortBagsConfig)
+	return _G.SortBagsConfig
+end
+
+local function ResetConfig()
+	_G.SortBagsConfig = NormalizeConfig(nil)
+	return _G.SortBagsConfig
+end
+
+local function BuildCategoryPriority()
+	local cfg = GetConfig()
+	local priority = {}
+	for i = 1, table.getn(cfg.categoryOrder) do
+		local id = NAME_TO_CATEGORY[cfg.categoryOrder[i]]
+		if id then
+			priority[id] = i
+		end
+	end
+	return priority
+end
+
+_G.SortBagsAPI = {
+	CATEGORY_NAME = CATEGORY_NAME,
+	NAME_TO_CATEGORY = NAME_TO_CATEGORY,
+	GetConfig = GetConfig,
+	ResetConfig = ResetConfig,
+	IsSorting = function()
+		return sorting and true or false
+	end,
+	MoveCategory = function(index, delta)
+		local cfg = GetConfig()
+		local order = cfg.categoryOrder
+		local target = index + delta
+		if index < 1 or index > table.getn(order) or target < 1 or target > table.getn(order) then
+			return false
+		end
+		order[index], order[target] = order[target], order[index]
+		return true
+	end,
+	SetItemOverride = function(itemID, categoryName)
+		itemID = tonumber(itemID)
+		if not itemID or not NAME_TO_CATEGORY[categoryName] then
+			return false
+		end
+		local cfg = GetConfig()
+		cfg.itemOverrides[itemID] = categoryName
+		return true
+	end,
+	RemoveItemOverride = function(itemID)
+		itemID = tonumber(itemID)
+		if not itemID then
+			return false
+		end
+		local cfg = GetConfig()
+		cfg.itemOverrides[itemID] = nil
+		return true
+	end,
+}
+
 -- Item.dbc class ids. Auction class names are the fallback when no id is available.
 local CLASS_CONSUMABLE = 0
 local CLASS_WEAPON = 2
@@ -514,7 +615,7 @@ local function ConsumableCategory(itemID, texture)
 	return CATEGORY.CONSUMABLE, spellCategory
 end
 
-local model, itemStacks, itemClasses, itemSortKeys
+local model, itemStacks, itemClasses, itemSortKeys, itemCategories, categoryPriority
 
 local CLASSIC_MAX_ROUNDS = 10
 local CLASSIC_TIMEOUT = 15
@@ -1168,7 +1269,8 @@ do
 	end
 
 	function Initialize()
-		model, counts, itemStacks, itemClasses, itemSortKeys = {}, {}, {}, {}, {}
+		model, counts, itemStacks, itemClasses, itemSortKeys, itemCategories = {}, {}, {}, {}, {}, {}
+		categoryPriority = BuildCategoryPriority()
 		BuildOutfitSortMap()
 
 		for _, container in CONTAINERS do
@@ -1226,11 +1328,12 @@ do
 		end
 		sort(items, function(a, b) return LT(itemSortKeys[a], itemSortKeys[b]) end)
 
-		-- Junk with no specialty bag sits at the far end of the sort.
+		-- Junk with no specialty bag sits at the far end of the sort when junkAtEnd is enabled.
 		-- Empty slots stay between the other items and the junk.
+		local cfg = GetConfig()
 		local normal, junk = {}, {}
 		for _, item in items do
-			if itemSortKeys[item][1] == CATEGORY.JUNK and not itemClasses[item] then
+			if cfg.junkAtEnd and itemCategories[item] == CATEGORY.JUNK and not itemClasses[item] then
 				tinsert(junk, item)
 			else
 				tinsert(normal, item)
@@ -1435,9 +1538,16 @@ function Item(container, position)
 		local category
 		local spellCategory
 		local sortKey = {}
+		local cfg = GetConfig()
+		local overrideName = cfg.itemOverrides[itemID]
+		local overrideCategory = overrideName and NAME_TO_CATEGORY[overrideName]
+
+		-- player custom item override
+		if overrideCategory then
+			category = overrideCategory
 
 		-- hearthstone and related
-		if itemID == 6948 or itemID == 41915 or itemID == 61000 then
+		elseif itemID == 6948 or itemID == 41915 or itemID == 61000 then
 			category = CATEGORY.HEARTH
 			tinsert(sortKey, itemID)
 
@@ -1522,11 +1632,12 @@ function Item(container, position)
 			category = CATEGORY.OTHER
 		end
 
-		tinsert(sortKey, 1, category)
+		local priority = (categoryPriority and categoryPriority[category]) or category
+		tinsert(sortKey, 1, priority)
 		tinsert(sortKey, ItemTypeKey(type))
 		tinsert(sortKey, ItemInvTypeKey(type, subType, invType))
 		tinsert(sortKey, ItemSubTypeKey(type, subType))
-		tinsert(sortKey, -quality)
+		tinsert(sortKey, cfg.qualityAsc and quality or -quality)
 		tinsert(sortKey, itemID)
 		tinsert(sortKey, (SortBagsRightToLeft and 1 or -1) * charges)
 		tinsert(sortKey, suffixID)
@@ -1537,6 +1648,7 @@ function Item(container, position)
 
 		itemStacks[key] = stack
 		itemSortKeys[key] = sortKey
+		itemCategories[key] = category
 
 		if usingClassicAPI then
 			-- Containers and quivers are bags you carry, not items that
@@ -1580,16 +1692,22 @@ function _G.SortBagsDump()
 	local savedStacks = itemStacks
 	local savedClasses = itemClasses
 	local savedKeys = itemSortKeys
+	local savedCategories = itemCategories
+	local savedPriority = categoryPriority
 
 	local function restore()
 		usingClassicAPI = savedClassic
 		itemStacks = savedStacks
 		itemClasses = savedClasses
 		itemSortKeys = savedKeys
+		itemCategories = savedCategories
+		categoryPriority = savedPriority
 	end
 
 	usingClassicAPI = HasClassicAPI()
-	itemStacks, itemClasses, itemSortKeys = {}, {}, {}
+	itemStacks, itemClasses, itemSortKeys, itemCategories = {}, {}, {}, {}
+	categoryPriority = BuildCategoryPriority()
+	local cfg = GetConfig()
 
 	local ok, err = pcall(function()
 		BuildOutfitSortMap()
@@ -1599,8 +1717,12 @@ function _G.SortBagsDump()
 				if link then
 					local key = Item(container, position)
 					local name = 'unloaded'
-					if key and itemSortKeys[key] then
-						name = CATEGORY_NAME[itemSortKeys[key][1]] or '?'
+					if key and itemCategories[key] then
+						local cat = itemCategories[key]
+						local prio = categoryPriority[cat] or cat
+						local _, _, id = strfind(link, 'item:(%d+)')
+						local customTag = (id and cfg.itemOverrides[tonumber(id)]) and ' [custom]' or ''
+						name = format('%s (#%d)%s', CATEGORY_NAME[cat] or '?', prio, customTag)
 					end
 					DEFAULT_CHAT_FRAME:AddMessage(link .. ' -> ' .. name)
 				end

@@ -4,5 +4,6 @@
 ## Notes-ruRU: Сортирует и складывает ваши предметы
 ## Author: shirsig
 ## OptionalDeps: Outfitter
-## SavedVariablesPerCharacter: SortBagsRightToLeft
+## SavedVariablesPerCharacter: SortBagsRightToLeft, SortBagsConfig
 SortBags.lua
+SortBagsConfig.lua

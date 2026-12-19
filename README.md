@@ -10,6 +10,7 @@ __IMPORTANT: If you want buttons then get this too: https://github.com/shirsig/C
 /run SetSortBagsRightToLeft(Boolean) -- Set sort direction
 /run GetSortBagsRightToLeft(): Boolean -- Get sort direction
 /run SortBagsDump() -- Print each bag item and the block it sorts into
+/run SortBagsShowConfig() -- Open custom sorting config UI (or use /sb / /sortbags)
 ```
 
 Items of the same kind stay together, with no empty slots inside a block. From the start of the sort:
